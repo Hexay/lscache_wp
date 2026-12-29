@@ -148,7 +148,52 @@ class Purge extends Base {
 		add_action( 'wp_update_comment_count', [ $this, 'purge_feeds' ] );
 
 		if ( $this->conf( self::O_OPTM_UCSS ) ) {
-			add_action( 'edit_post', __NAMESPACE__ . '\Purge::purge_ucss' );
+			// Not `edit_post`: WP also fires it on every comment recount, and each purged UCSS is generated again.
+			add_action( 'save_post', __NAMESPACE__ . '\Purge::purge_ucss' );
+			add_action( 'wp_update_comment_count', [ $this, 'purge_ucss_first_comment' ], 10, 3 );
+			foreach ( [ 'wp_insert_comment', 'comment_unapproved_to_approved', 'comment_spam_to_approved', 'comment_trash_to_approved' ] as $event ) {
+				add_action( $event, [ $this, 'purge_ucss_first_reply' ] );
+			}
+		}
+	}
+
+	/**
+	 * Purge UCSS when a post gets its first comment, as the comment list may need CSS that the page did not use before.
+	 *
+	 * @param int $post_id   Post ID.
+	 * @param int $new_count New comment count.
+	 * @param int $old_count Old comment count.
+	 * @return void
+	 */
+	public function purge_ucss_first_comment( $post_id, $new_count = 0, $old_count = 0 ) {
+		if ( $new_count && ! $old_count ) {
+			self::purge_ucss( $post_id );
+		}
+	}
+
+	/**
+	 * Purge UCSS when a post gets its first visible reply, as themes style nested comments with CSS that a flat list does not use.
+	 *
+	 * @param int|\WP_Comment $comment Comment ID or object.
+	 * @return void
+	 */
+	public function purge_ucss_first_reply( $comment ) {
+		$comment = get_comment( $comment );
+		if ( empty( $comment->comment_parent ) ) {
+			return;
+		}
+
+		$visible_replies = get_comments(
+			[
+				'post_id'        => $comment->comment_post_ID,
+				'status'         => 'approve',
+				'parent__not_in' => [ 0 ],
+				'number'         => 2,
+				'fields'         => 'ids',
+			]
+		);
+		if ( [ (int) $comment->comment_ID ] === $visible_replies ) {
+			self::purge_ucss( $comment->comment_post_ID );
 		}
 	}
 
